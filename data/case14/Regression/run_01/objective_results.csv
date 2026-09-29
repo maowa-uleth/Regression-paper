@@ -1,0 +1,2 @@
+model,run_id,demand_multiplier,status,objective,execution_time_seconds
+Regression-OPF,1,0.95,LOCALLY_SOLVED,7566.951441791273,0.0038750171661376953

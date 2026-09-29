@@ -1,0 +1,2 @@
+model,run_id,demand_multiplier,status,objective,execution_time_seconds
+Quadratic-OPF,3,0.9722222222222222,LOCALLY_SOLVED,7814.571135667663,0.004899024963378906

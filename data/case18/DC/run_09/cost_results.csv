@@ -1,0 +1,2 @@
+run_id,demand_multiplier,success,status,primal_status,cost,solver_time_seconds,wall_time_seconds,baseMVA
+9,0.98,true,LOCALLY_SOLVED,FEASIBLE_POINT,227.36,0.0009119510650634766,0.004119042,10.0

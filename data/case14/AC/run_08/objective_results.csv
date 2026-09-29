@@ -1,0 +1,2 @@
+model,run_id,demand_multiplier,status,objective,execution_time_seconds
+AC-OPF,8,1.0277777777777777,LOCALLY_SOLVED,8371.495905724962,0.005785942077636719
