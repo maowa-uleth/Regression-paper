@@ -1,7 +1,3 @@
-# Install once if needed:
-# using Pkg
-# Pkg.add(["CSV", "DataFrames", "Plots"])
-
 using CSV
 using DataFrames
 using Plots
@@ -9,26 +5,41 @@ using Plots
 # --------------------------------------------------
 # Settings
 # --------------------------------------------------
-cases = ["case5", "case9", "case14", "case18","case30","case30Q","case118","case_ACTIVSg200", "case_ACTIVSg500"]  # Edit your case list.
-methods = ["DC", "Quadratic", "Regression"]
+cases = [
+    "case5",
+    "case9",
+    "case14",
+    "case18",
+    "case30",
+    "case30Q",
+    "case118",
+    "case_ACTIVSg200",
+    "case_ACTIVSg500",
+]
+
+methods = ["DC", "Quadratic", "Regression", "Linear"]
 
 data_dir = "data"
 output_dir = joinpath(data_dir, "error_plots")
 mkpath(output_dir)
 
-# Set true to make small and large errors easier to compare.
-# Logarithmic axes require strictly positive values.
-use_log_scale = false
+# Set true for logarithmic y-axes.
+# Zero errors are omitted on log axes and reported in a warning.
+# use_log_scale = false
+use_log_scale = true
 
-colors = [:royalblue, :darkorange, :seagreen]
-markers = [:circle, :square, :diamond]
+colors = [:royalblue, :darkorange, :seagreen, :purple]
+markers = [:circle, :square, :diamond, :star5]
 
 
 # --------------------------------------------------
-# Read error percentages for each case and method.
-# Missing files or undefined errors leave gaps.
+# Read saved error percentages for each case.
+# Missing files, missing methods, and undefined errors
+# are represented by NaN, leaving gaps in the plots.
 # --------------------------------------------------
-function read_error_values(cases, methods, data_dir, filename, column)
+function read_error_values(
+    cases, methods, data_dir, filename, column,
+)
     values = fill(NaN, length(cases), length(methods))
 
     for (i, case_name) in enumerate(cases)
@@ -49,10 +60,10 @@ function read_error_values(cases, methods, data_dir, filename, column)
         any(ismissing, df.method) &&
             error("Missing method names in $file")
 
-        names = strip.(String.(df.method))
+        method_names = strip.(string.(df.method))
 
         for (j, method) in enumerate(methods)
-            rows = findall(==(method), names)
+            rows = findall(==(method), method_names)
 
             if isempty(rows)
                 @warn "$method is missing from $file"
@@ -71,7 +82,7 @@ function read_error_values(cases, methods, data_dir, filename, column)
             value isa Real && isfinite(value) && value >= 0 ||
                 error("Invalid error value for $method in $file: $value")
 
-            # Already a percentage: do not multiply by 100 again.
+            # CSV values are already percentages.
             values[i, j] = Float64(value)
         end
     end
@@ -81,7 +92,7 @@ end
 
 
 # --------------------------------------------------
-# Plot one error type and save PNG and PDF copies.
+# Plot one error quantity and save PNG/PDF copies.
 # --------------------------------------------------
 function plot_error_comparison(
     cases, methods, values;
@@ -93,64 +104,73 @@ function plot_error_comparison(
     markers,
     log_scale = false,
 )
-    if !any(isfinite, values)
-        @warn "No valid data available for $title_text"
-        return nothing
+    # Copy the values so log-axis handling does not modify the input.
+    plot_values = copy(values)
+
+    if log_scale
+        for (j, method) in enumerate(methods)
+            zero_rows = findall(
+                v -> isfinite(v) && v == 0,
+                plot_values[:, j],
+            )
+
+            if !isempty(zero_rows)
+                affected_cases = join(cases[zero_rows], ", ")
+                @warn "$title_text: omitting zero errors for $method in $affected_cases on the log axis."
+
+                # A zero cannot appear on a logarithmic axis.
+                # Leave a gap instead of replacing it with a small number.
+                plot_values[zero_rows, j] .= NaN
+            end
+        end
     end
 
-    if log_scale && any(x -> isfinite(x) && x <= 0, values)
-        error("Zero errors cannot be plotted on a log axis. Set use_log_scale = false.")
+    if !any(isfinite, plot_values)
+        @warn "No plottable data available for $title_text"
+        return nothing
     end
 
     x = collect(eachindex(cases))
 
-    # fig = plot(
-    #     title = title_text,
-    #     xlabel = "Test case",
-    #     ylabel = ylabel_text,
-    #     xticks = (x, cases),
-    #     xlims = (0.5, length(cases) + 0.5),
-    #     xrotation = 30,
-    #     yscale = log_scale ? :log10 : :identity,
-    #     legend = :outertopright,
-    #     grid = true,
-    #     gridalpha = 0.25,
-    #     framestyle = :box,
-    #     size = (950, 550),
-    #     dpi = 300,
-    # )
+    # Shorter labels help avoid clipping.
+    # Original case names remain unchanged for file lookup.
+    case_labels = replace.(cases, "case_ACTIVSg" => "ACTIVSg")
+
     fig = plot(
-    title = title_text,
-    xlabel = "Test case",
-    ylabel = ylabel_text,
-    xticks = (x, cases),
-    xlims = (0.5, length(cases) + 0.5),
-    xrotation = 30,
-    yscale = log_scale ? :log10 : :identity,
+        title = title_text,
+        xlabel = "Test case",
+        ylabel = ylabel_text,
+        xticks = (x, case_labels),
+        xlims = (0.5, length(cases) + 0.5),
+        xrotation = 40,
+        yscale = log_scale ? :log10 : :identity,
 
-    legend = :topright,
-    legendfontsize = 8,
-    titlefontsize = 11,
-    guidefontsize = 9,
-    tickfontsize = 8,
+        # Keep the legend outside the plotting area.
+        legend = :outertopright,
+        legendfontsize = 9,
+        titlefontsize = 12,
+        guidefontsize = 10,
+        tickfontsize = 9,
 
-    size = (700, 450),
-    left_margin = 8 * Plots.mm,
-    right_margin = 5 * Plots.mm,
-    bottom_margin = 10 * Plots.mm,
-    top_margin = 5 * Plots.mm,
+        size = (1050, 550),
+        left_margin = 10 * Plots.mm,
+        right_margin = 8 * Plots.mm,
+        bottom_margin = 15 * Plots.mm,
+        top_margin = 6 * Plots.mm,
 
-    grid = true,
-    gridalpha = 0.25,
-    framestyle = :box,
-    dpi = 150,
-)
+        grid = true,
+        gridalpha = 0.25,
+        minorgrid = log_scale,
+        minorgridalpha = 0.12,
+        framestyle = :box,
+        dpi = 300,
+    )
 
     for (j, method) in enumerate(methods)
         plot!(
             fig,
             x,
-            values[:, j];
+            plot_values[:, j];
             label = method,
             color = colors[j],
             marker = markers[j],
@@ -159,15 +179,23 @@ function plot_error_comparison(
         )
     end
 
+    # Include zero on a linear axis and leave space above the data.
     if !log_scale
-        ymax = maximum(filter(isfinite, vec(values)))
+        ymax = maximum(filter(isfinite, vec(plot_values)))
         plot!(fig; ylims = (0, ymax > 0 ? 1.1 * ymax : 1.0))
     end
 
     display(fig)
 
+    # Distinguish logarithmic exports from linear-axis exports.
+    suffix = log_scale ? "_log" : ""
+
     for extension in ("png", "pdf")
-        file = joinpath(output_dir, output_name * "." * extension)
+        file = joinpath(
+            output_dir,
+            output_name * suffix * "_v4" * "." * extension,
+        )
+
         savefig(fig, file)
         println("Saved: ", file)
     end
@@ -177,7 +205,7 @@ end
 
 
 # --------------------------------------------------
-# Voltage magnitude error graph
+# Voltage magnitude errors
 # --------------------------------------------------
 vm_values = read_error_values(
     cases, methods, data_dir,
@@ -187,7 +215,7 @@ vm_values = read_error_values(
 vm_plot = plot_error_comparison(
     cases, methods, vm_values;
     title_text = "Voltage magnitude error relative to AC",
-    ylabel_text = "Mean relative voltage magnitude error (%)",
+    ylabel_text = "Voltage magnitude error (%)",
     output_name = "vm_error_comparison",
     output_dir = output_dir,
     colors = colors,
@@ -197,7 +225,7 @@ vm_plot = plot_error_comparison(
 
 
 # --------------------------------------------------
-# Voltage angle error graph
+# Voltage angle errors
 # --------------------------------------------------
 va_values = read_error_values(
     cases, methods, data_dir,
@@ -207,7 +235,7 @@ va_values = read_error_values(
 va_plot = plot_error_comparison(
     cases, methods, va_values;
     title_text = "Voltage angle error relative to AC",
-    ylabel_text = "Mean relative voltage angle error (%)",
+    ylabel_text = "Voltage angle error (%)",
     output_name = "va_error_comparison",
     output_dir = output_dir,
     colors = colors,
@@ -215,8 +243,9 @@ va_plot = plot_error_comparison(
     log_scale = use_log_scale,
 )
 
+
 # --------------------------------------------------
-# Active generation error graph
+# Active generation errors
 # --------------------------------------------------
 pg_values = read_error_values(
     cases, methods, data_dir,
@@ -226,7 +255,7 @@ pg_values = read_error_values(
 pg_plot = plot_error_comparison(
     cases, methods, pg_values;
     title_text = "Active generation error relative to AC",
-    ylabel_text = "Mean relative active generation error (%)",
+    ylabel_text = "Active generation error (%)",
     output_name = "pg_error_comparison",
     output_dir = output_dir,
     colors = colors,

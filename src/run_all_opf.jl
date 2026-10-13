@@ -3,22 +3,26 @@ include(joinpath(@__DIR__, "ac_opf.jl"))
 include(joinpath(@__DIR__, "dc_opf.jl"))
 include(joinpath(@__DIR__, "quadratic_opf.jl"))
 include(joinpath(@__DIR__, "regression_opf.jl"))
+include(joinpath(@__DIR__, "linear_opf.jl"))
 include(joinpath(@__DIR__, "save_results.jl"))
 
 """
-    run_all_opf(case_file; coefficient_file, demand_multipliers, output_root, silent=true)
+    run_all_opf(case_file; coefficient_file, linear_reference_file, demand_multipliers, output_root, silent=true)
 
-For each multiplier, call AC, DC, quadratic, and regression separately.
+For each multiplier, call AC, DC, quadratic, regression, and Linear separately.
 Each model deep-copies the same original case before scaling its demands.
 The precomputed regression coefficients are loaded once and reused.
 
-Results are written to output_root/AC, /DC, /Quadratic, and /Regression.
+Results are written to output_root/AC, /DC, /Quadratic, /Regression, and /Linear.
 With a case at data/cases/case118.m, the default root is data/case118.
-Return .AC, .DC, .Quadratic, and .Regression tables, plus .cost_comparison.
+Return .AC, .DC, .Quadratic, .Regression, and .Linear tables, plus .cost_comparison.
 """
 function run_all_opf(
     case_file::AbstractString;
     coefficient_file::AbstractString,
+    linear_reference_file::AbstractString,
+    linear_reference_angle_mode::Symbol = :voltage_difference,
+    linear_penalty_weight::Real = 1.0,
     demand_multipliers,
     output_root = nothing,
     silent::Bool = true,
@@ -31,8 +35,16 @@ function run_all_opf(
     # No function receives the previous scenario's already-scaled data.
     base_data = PowerModels.parse_file(case_file)
     coefficients = load_regression_coefficients(coefficient_file)
+    linear_reference = load_linear_reference(linear_reference_file)
+    linear_reference_angle_mode in (:voltage_difference, :angle_difference) ||
+        error("Invalid linear_reference_angle_mode")
+    isfinite(linear_penalty_weight) && linear_penalty_weight >= 0 ||
+        error("linear_penalty_weight must be finite and nonnegative")
     ref = PowerModels.build_ref(base_data)[:it][:pm][:nw][0]
     _validate_regression_coefficients(coefficients, ref; warn_parallel = true)
+    if linear_reference_angle_mode == :voltage_difference
+        @warn "Linear preserves the supplied voltage-magnitude difference as its Taylor angle reference. Use :angle_difference with va_fr/va_to to change this."
+    end
 
     if !isempty(ref[:dcline])
         @warn "This case has active HVDC lines. Your supplied DC model includes them; your supplied AC, quadratic, and regression formulations omit them."
@@ -45,7 +57,8 @@ function run_all_opf(
     dc_dir = joinpath(root, "DC")
     quadratic_dir = joinpath(root, "Quadratic")
     regression_dir = joinpath(root, "Regression")
-    for folder in (ac_dir, dc_dir, quadratic_dir, regression_dir)
+    linear_dir = joinpath(root, "Linear")
+    for folder in (ac_dir, dc_dir, quadratic_dir, regression_dir, linear_dir)
         mkpath(folder)
     end
 
@@ -59,6 +72,13 @@ function run_all_opf(
     dc_tables = new_result_tables()
     quadratic_tables = new_result_tables()
     regression_tables = new_result_tables()
+    linear_tables = new_result_tables()
+    # Record which fixed snapshot and model settings were used.
+    CSV.write(joinpath(linear_dir, "reference_settings.csv"), DataFrame(
+        reference_file = [abspath(linear_reference_file)],
+        reference_angle_mode = [string(linear_reference_angle_mode)],
+        penalty_weight = [Float64(linear_penalty_weight)],
+    ))
 
     for (run_id, multiplier) in enumerate(multipliers)
         println("\nRun $run_id/$(length(multipliers)): demand multiplier = $multiplier")
@@ -97,6 +117,17 @@ function run_all_opf(
             run_id = run_id, demand_multiplier = multiplier,
             wall_time_seconds = regression_seconds,
         )
+        # 5. Linear: the same multiplier, using the fixed reference snapshot.
+        linear_seconds = @elapsed linear_result = run_linear_opf(
+            base_data; reference = linear_reference,
+            reference_angle_mode = linear_reference_angle_mode,
+            penalty_weight = linear_penalty_weight,
+            demand_multiplier = multiplier, run_id = run_id, silent = silent,
+        )
+        save_run!(linear_tables, linear_result, linear_dir;
+            run_id = run_id, demand_multiplier = multiplier,
+            wall_time_seconds = linear_seconds,
+        )
     end
 
     # Average va/vm by bus and pg by generator within each method.
@@ -104,12 +135,15 @@ function run_all_opf(
     dc = save_averages(dc_tables, dc_dir)
     quadratic = save_averages(quadratic_tables, quadratic_dir)
     regression = save_averages(regression_tables, regression_dir)
+    linear = save_averages(linear_tables, linear_dir)
 
     cost_comparison = copy(demand_scenarios)
     all_success = trues(length(multipliers))
-    for (method, batch) in pairs((AC = ac, DC = dc, Quadratic = quadratic, Regression = regression))
+    for (method, batch) in pairs((AC = ac, DC = dc, Quadratic = quadratic, Regression = regression, Linear = linear))
         prefix = lowercase(string(method))
         cost_comparison[!, Symbol(prefix, "_cost")] = copy(batch.cost_results.cost)
+        cost_comparison[!, Symbol(prefix, "_generation_cost")] = copy(batch.cost_results.generation_cost)
+        cost_comparison[!, Symbol(prefix, "_penalty_cost")] = copy(batch.cost_results.penalty_cost)
         cost_comparison[!, Symbol(prefix, "_solver_time_seconds")] =
             copy(batch.cost_results.solver_time_seconds)
         cost_comparison[!, Symbol(prefix, "_wall_time_seconds")] =
@@ -121,12 +155,12 @@ function run_all_opf(
     cost_comparison.all_success = all_success
     CSV.write(joinpath(root, "cost_comparison.csv"), cost_comparison)
 
-    if any(batch -> batch.cost_results.success != ac.cost_results.success, (dc, quadratic, regression))
+    if any(batch -> batch.cost_results.success != ac.cost_results.success, (dc, quadratic, regression, linear))
         @warn "Methods succeeded on different scenario sets. Their averages use different subsets; cost_comparison.csv marks shared successes with all_success."
     end
 
     return (
-        AC = ac, DC = dc, Quadratic = quadratic, Regression = regression,
+        AC = ac, DC = dc, Quadratic = quadratic, Regression = regression, Linear = linear,
         demand_scenarios = demand_scenarios,
         cost_comparison = cost_comparison,
         baseMVA = Float64(base_data["baseMVA"]),

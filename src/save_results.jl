@@ -2,6 +2,8 @@ using CSV
 using DataFrames
 using Statistics
 
+include(joinpath(@__DIR__, "average_errors.jl"))
+
 # Each model gets its own tables. All rows include run_id and demand_multiplier.
 function new_result_tables()
     return (
@@ -17,6 +19,8 @@ function new_result_tables()
             run_id = Int[], demand_multiplier = Float64[],
             success = Bool[], status = String[], primal_status = String[],
             cost = Union{Missing, Float64}[],
+            generation_cost = Union{Missing, Float64}[],
+            penalty_cost = Union{Missing, Float64}[],
             solver_time_seconds = Float64[], wall_time_seconds = Float64[],
             baseMVA = Float64[],
         ),
@@ -39,6 +43,8 @@ function save_run!(tables, result, method_dir;
     push!(tables.cost_results, (
         run_id, demand_multiplier, result.success,
         result.status, result.primal_status, result.objective,
+        hasproperty(result, :generation_cost) ? result.generation_cost : result.objective,
+        hasproperty(result, :penalty_cost) ? result.penalty_cost : (result.success ? 0.0 : missing),
         result.solver_time_seconds, wall_time_seconds, result.baseMVA,
     ))
 
@@ -107,6 +113,14 @@ function save_averages(tables, method_dir)
     CSV.write(joinpath(method_dir, "average_bus_results.csv"), average_bus)
     CSV.write(joinpath(method_dir, "average_gen_results.csv"), average_gen)
 
+    # One mean cost per method, for comparisons that use only averaged data.
+    average_cost = average_cost_table(tables.cost_results)
+    # Keep comparable generation cost separate from Linear's penalized objective.
+    ok = tables.cost_results.success
+    average_cost.generation_cost_avg = [any(ok) ? mean(tables.cost_results.generation_cost[ok]) : missing]
+    average_cost.penalty_cost_avg = [any(ok) ? mean(tables.cost_results.penalty_cost[ok]) : missing]
+    CSV.write(joinpath(method_dir, "average_cost_results.csv"), average_cost)
+
     successful = count(identity, tables.cost_results.success)
     requested = nrow(tables.cost_results)
     println("$(basename(method_dir)): $successful/$requested successful runs saved.")
@@ -117,6 +131,7 @@ function save_averages(tables, method_dir)
     return merge(tables, (
         average_bus = average_bus,
         average_gen = average_gen,
+        average_cost = average_cost,
         output_dir = abspath(method_dir),
     ))
 end

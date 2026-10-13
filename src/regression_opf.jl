@@ -293,7 +293,3 @@ function _validate_regression_coefficients(coefficients, ref; warn_parallel = fa
     end
     return nothing
 end
-
-
-# Retain the earlier function name for existing calls.
-run_linear_opf(args...; kwargs...) = run_regression_opf(args...; kwargs...)
