@@ -1,2 +1,2 @@
-run_id,demand_multiplier,success,status,primal_status,cost,solver_time_seconds,wall_time_seconds,baseMVA
-2,1.05,false,LOCALLY_INFEASIBLE,INFEASIBLE_POINT,,0.07305908203125,0.076655667,100.0
+run_id,demand_multiplier,success,status,primal_status,cost,generation_cost,penalty_cost,solver_time_seconds,wall_time_seconds,baseMVA
+2,1.05,false,LOCALLY_INFEASIBLE,INFEASIBLE_POINT,,,,0.06878185272216797,0.071770041,100.0

@@ -1,2 +1,2 @@
-run_id,demand_multiplier,success,status,primal_status,cost,solver_time_seconds,wall_time_seconds,baseMVA
-3,1.01,true,LOCALLY_SOLVED,FEASIBLE_POINT,240.07063985743446,0.002290010452270508,0.006772833,10.0
+run_id,demand_multiplier,success,status,primal_status,cost,generation_cost,penalty_cost,solver_time_seconds,wall_time_seconds,baseMVA
+3,1.01,true,LOCALLY_SOLVED,FEASIBLE_POINT,240.07063985743446,240.07063985743446,0.0,0.0020880699157714844,0.00575575,10.0
